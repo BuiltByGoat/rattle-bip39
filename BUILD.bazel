@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
+
+rattle_binary(
+    name = "rattle_bip39",
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "rattle_bip39_test",
+    size = "small",
+    crate = ":rattle_bip39",
+)

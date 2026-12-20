@@ -1,0 +1,132 @@
+-- Proofs for rattle-bip39.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.rattle_bip39.crate.needs use
+    bip39-bit-returns-goal,
+    bip39-check_with_checksum-loop-i-preserved-goal,
+    bip39-check_with_checksum-returns-then-deref-indices-goal,
+    bip39-word_index-overflow_mul-index-goal,
+    bip39-word_indices_with_checksum-loop-i-preserved-goal
+from Rattle.rattle_bip39.specs use all_below
+from native.List use get_elem?, get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
+
+-- Decidable comparison on natural numbers.
+lt_or_ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+lt_or_ge zero zero = inr (omega)
+lt_or_ge zero (suc b) = inl (omega)
+lt_or_ge (suc a) zero = inr (omega)
+lt_or_ge (suc a) (suc b) =
+    elim (lt_or_ge a b)
+      [ inl h ↦ inl (omega)
+      | inr h ↦ inr (omega)
+      ]
+
+-- Connecting get_elem? and get_or.
+get_or-of-get_elem? : {A : Type 0} (xs : List A) (i : ℕ) (v d : A)
+    → get_elem? xs i ≡ some v → get_or xs i d ≡ v
+get_or-of-get_elem? [] zero v d h = grind only h
+get_or-of-get_elem? [] (suc i) v d h = grind only h
+get_or-of-get_elem? (x ∷ rest) zero v d h = grind only h
+get_or-of-get_elem? (x ∷ rest) (suc i) v d h = get_or-of-get_elem? rest i v d h
+
+-- Appending an element at the end of a list.
+get_or-snoc-lt : {A : Type 0} (xs : List A) (x d : A) (j : ℕ)
+    → j < length xs → get_or (xs ++ [ x ]) j d ≡ get_or xs j d
+get_or-snoc-lt [] x d j hj = grind only hj
+get_or-snoc-lt (y ∷ rest) x d zero _ = refl
+get_or-snoc-lt (y ∷ rest) x d (suc j) hj = get_or-snoc-lt rest x d j (omega only hj)
+
+get_or-snoc-eq : {A : Type 0} (xs : List A) (x d : A)
+    → get_or (xs ++ [ x ]) (length xs) d ≡ x
+get_or-snoc-eq [] x d = refl
+get_or-snoc-eq (y ∷ rest) x d = get_or-snoc-eq rest x d
+
+-- Appending an element below bound preserves all_below bound.
+all_below-snoc : (bound : ℕ) (xs : List ℕ) (x : ℕ)
+    → all_below bound xs → x < bound → all_below bound (xs ++ [ x ])
+all_below-snoc bound [] x _ hx = (hx, refl)
+all_below-snoc bound (y ∷ rest) x (hy, hrest) hx = (hy, all_below-snoc bound rest x hrest hx)
+
+pub bip39-bit-returns : bip39-bit-returns-goal {𝓁}
+bip39-bit-returns known =
+    elim known.if-at-ent_bits.branch
+      [ inl way ↦
+          let hget = get_or-of-get_elem? known.args.entropy.now _ way.element-entropy.value 0 way.element-entropy.is in
+          grind only (with_lists, way.if-at-ent_bits.is, way.value-is, hget, known.len.ensures.value, known.ent_bits.is)
+      | inr way ↦
+          grind only (with_lists, known.requires, way.if-at-ent_bits.is, way.value-is, known.len.ensures.value, known.ent_bits.is)
+      ]
+
+pub bip39-word_indices_with_checksum-loop-i-preserved :
+    bip39-word_indices_with_checksum-loop-i-preserved-goal {𝓁}
+bip39-word_indices_with_checksum-loop-i-preserved known =
+    let (hi_le, hlen, hbelow, hprev) = known.loop-i.invariant in
+    let heq = known.push.ensures.value in
+    ( omega
+    , grind only (with_lists, hlen, heq, known.i.is)
+    , subst (all_below 2048) (sym heq)
+        (all_below-snoc 2048 known.loop-i.indices known.word_index.result hbelow known.word_index.ensures.value)
+    , λ j hj.
+        elim (lt_or_ge j known.loop-i.i)
+          [ inl hlt ↦
+              let hprev_j = hprev j hlt in
+              let hsnoc = get_or-snoc-lt known.loop-i.indices known.word_index.result 0 j (omega only (hlt, hlen)) in
+              grind only (heq, hsnoc, hprev_j)
+          | inr hge ↦
+              let hjeq : j ≡ length known.loop-i.indices = omega only (hj, hge, hlen, known.i.is) in
+              let hsnoc = get_or-snoc-eq known.loop-i.indices known.word_index.result 0 in
+              grind only (heq, hjeq, hsnoc, hlen, known.word_index.ensures.unnamed-2)
+          ]
+    )
+
+pub bip39-check_with_checksum-returns-then-deref-indices :
+    bip39-check_with_checksum-returns-then-deref-indices-goal {𝓁}
+bip39-check_with_checksum-returns-then-deref-indices known =
+    ( λ h. grind only h
+    , λ hare.
+        let (_, hidx) = hare in
+        let (_, hexp) = known.word_indices_with_checksum-expected.ensures.unnamed-3 in
+        let h1 = hidx known.loop-i.i (omega only (known.loop-i-test.is, known.len-3.ensures.value)) in
+        let h2 = hexp known.loop-i.i (omega only (known.loop-i-test.is, known.len.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value, known.if-len-len.is)) in
+        let hget_i = get_or-of-get_elem? known.args.indices.now known.loop-i.i known.element-indices.value 0 known.element-indices.is in
+        let hget_e = get_or-of-get_elem? known.deref.result.now known.loop-i.i known.element-value.value 0 known.element-value.is in
+        grind only (h1, h2, hget_i, hget_e, known.deref.ensures.value, known.if-deref-indices.is)
+    )
+
+pub bip39-check_with_checksum-loop-i-preserved :
+    bip39-check_with_checksum-loop-i-preserved-goal {𝓁}
+bip39-check_with_checksum-loop-i-preserved known =
+    let (hi_le, hprev) = known.loop-i.invariant in
+    ( omega
+    , λ j hj.
+        elim (lt_or_ge j known.loop-i.i)
+          [ inl hlt ↦ hprev j hlt
+          | inr hge ↦
+              let hjeq : j ≡ known.loop-i.i = omega only (hj, hge, known.i.is) in
+              let hget_i = get_or-of-get_elem? known.args.indices.now known.loop-i.i known.element-indices.value 0 known.element-indices.is in
+              let hget_e = get_or-of-get_elem? known.deref.result.now known.loop-i.i known.element-value.value 0 known.element-value.is in
+              grind only (hjeq, hget_i, hget_e, known.deref.ensures.value, known.if-deref-indices.is)
+          ]
+    )
+
+-- 2^k <= 2^m when k <= m.
+pow2-mono : (k m : ℕ) → k ≤ m → 2 ^ k ≤ 2 ^ m
+pow2-mono zero zero _ = omega
+pow2-mono zero (suc m) _ = let ih = pow2-mono zero m (omega) in omega only ih
+pow2-mono (suc k) zero h = omega only h
+pow2-mono (suc k) (suc m) h = let ih = pow2-mono k m (omega only h) in omega only ih
+
+pub bip39-word_index-overflow_mul-index : bip39-word_index-overflow_mul-index-goal {𝓁}
+bip39-word_index-overflow_mul-index known =
+    let (_, _, hbound) = known.loop-k.invariant in
+    let hpow = pow2-mono known.loop-k.k 10 (omega only known.loop-k-test.is) in
+    omega only (hbound, hpow)

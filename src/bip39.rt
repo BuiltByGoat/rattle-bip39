@@ -1,0 +1,148 @@
+//! BIP-39 entropy to mnemonic word indices.
+//!
+//! ENT bits of entropy get CS = ENT/32 checksum bits, the first CS bits of SHA-256(entropy).
+//! The ENT+CS bits are split into 11-bit groups, each an index into the 2048-word list.
+
+use crate::sha256::sha256;
+
+/// The checksum is the first CS bits of SHA-256(entropy), left-aligned in a byte.
+#[total]
+pub fn checksum_byte(entropy: &[u8]) -> u8
+    requires { specs.IsEntropyLength (length entropy.now) }
+{
+    sha256(entropy)[0]
+}
+
+/// One bit of entropy ‖ checksum, counted from the most significant bit.
+#[total]
+pub fn bit(entropy: &[u8], checksum: u8, at: usize) -> u8
+    requires { specs.IsEntropyLength (length entropy.now) }
+    requires { at < 11 * specs.words_of (length entropy.now) }
+    ensures { result ≡ specs.bit entropy.now checksum at }
+{
+    let ent_bits = 8 * entropy.len();
+    if at < ent_bits {
+        (entropy[at / 8] >> (7 - at % 8)) % 2
+    } else {
+        (checksum >> (7 - (at - ent_bits))) % 2
+    }
+}
+
+/// Word i: the 11 bits starting at bit 11·i, most significant first.
+#[total]
+pub fn word_index(entropy: &[u8], checksum: u8, i: usize) -> u16
+    requires { specs.IsEntropyLength (length entropy.now) }
+    requires { i < specs.words_of (length entropy.now) }
+    ensures { result < 2048 }
+    ensures { result ≡ specs.word_index entropy.now checksum i }
+{
+    let mut index: u16 = 0;
+    let mut k = 0;
+    while k < 11 {
+        index = index * 2 + bit(entropy, checksum, 11 * i + k) as u16;
+        k += 1;
+    }
+    index
+}
+
+/// Every word index of the mnemonic for a given checksum byte, in order.
+#[total]
+pub fn word_indices_with_checksum(entropy: &[u8], checksum: u8) -> Vec<u16>
+    requires { specs.IsEntropyLength (length entropy.now) }
+    ensures { length result ≡ specs.words_of (length entropy.now) }
+    ensures { specs.all_below 2048 result }
+    ensures { specs.AreWordIndices entropy.now checksum result }
+{
+    let words = entropy.len() * 3 / 4;
+    let mut indices = Vec::with_capacity(words);
+    let mut i = 0;
+    while i < words {
+        indices.push(word_index(entropy, checksum, i));
+        i += 1;
+    }
+    indices
+}
+
+/// Every word index of the mnemonic, in order.
+#[total]
+pub fn word_indices(entropy: &[u8]) -> Vec<u16>
+    requires { specs.IsEntropyLength (length entropy.now) }
+    ensures { length result ≡ specs.words_of (length entropy.now) }
+    ensures { specs.all_below 2048 result }
+{
+    let checksum = checksum_byte(entropy);
+    word_indices_with_checksum(entropy, checksum)
+}
+
+/// Does this entropy + checksum reproduce these word indices?
+#[total]
+pub fn check_with_checksum(entropy: &[u8], checksum: u8, indices: &[u16]) -> bool
+    requires { specs.IsEntropyLength (length entropy.now) }
+    ensures { (result ≡ true) ↔ specs.AreWordIndices entropy.now checksum indices.now }
+{
+    let expected = word_indices_with_checksum(entropy, checksum);
+    if expected.len() != indices.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < indices.len() {
+        if expected[i] != indices[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Does this entropy reproduce these word indices, checksum included?
+#[total]
+pub fn check(entropy: &[u8], indices: &[u16]) -> bool
+    requires { specs.IsEntropyLength (length entropy.now) }
+{
+    let checksum = checksum_byte(entropy);
+    check_with_checksum(entropy, checksum, indices)
+}
+
+#[test]
+fn test_trezor_12_words_zeros() {
+    let entropy = [0u8; 16];
+    let indices = word_indices(&entropy);
+    let expected: [u16; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3];
+    assert_eq!(indices.len(), 12);
+    assert!(check(&entropy, &expected));
+}
+
+#[test]
+fn test_trezor_12_words_7f() {
+    let entropy = [0x7fu8; 16];
+    let expected: [u16; 12] = [1019, 2015, 1790, 2039, 1983, 1533, 2031, 1919, 1019, 2015, 1790, 2040];
+    assert!(check(&entropy, &expected));
+}
+
+#[test]
+fn test_trezor_18_words_zeros() {
+    let entropy = [0u8; 24];
+    let expected: [u16; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 39];
+    assert!(check(&entropy, &expected));
+}
+
+#[test]
+fn test_trezor_24_words_zeros() {
+    let entropy = [0u8; 32];
+    let expected: [u16; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 102];
+    assert!(check(&entropy, &expected));
+}
+
+#[test]
+fn test_check_rejects_tampered_checksum() {
+    let entropy = [0u8; 16];
+    let bad: [u16; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+    assert!(!check(&entropy, &bad));
+}
+
+#[test]
+fn test_check_rejects_wrong_length() {
+    let entropy = [0u8; 16];
+    let short: [u16; 11] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert!(!check(&entropy, &short));
+}

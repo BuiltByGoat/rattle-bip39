@@ -1,0 +1,48 @@
+-- The meaning of BIP-39 word indices, as lists of bits.
+
+from Prim.Native.Nat use ℕ, suc, zero, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub IsEntropyLength : ℕ → Type 0
+IsEntropyLength n = (n ≡ 16) ⊎ (n ≡ 20) ⊎ (n ≡ 24) ⊎ (n ≡ 28) ⊎ (n ≡ 32)
+
+-- CS = ENT/32 checksum bits, for ENT = 8·bytes bits.
+abbrev pub checksum_bits : ℕ → ℕ
+checksum_bits bytes = bytes / 4
+
+-- (ENT + CS) / 11 words: 12, 15, 18, 21 or 24.
+abbrev pub words_of : ℕ → ℕ
+words_of bytes = bytes * 3 / 4
+
+abbrev pub bit_of_byte : ℕ → ℕ → ℕ
+bit_of_byte byte j = byte / 2 ^ (7 - j % 8) % 2
+
+-- Bit at of entropy ‖ checksum. Past the entropy it reads the checksum byte.
+abbrev pub bit : List ℕ → ℕ → ℕ → ℕ
+bit entropy checksum at =
+    cond (ltb at (8 * length entropy))
+      (bit_of_byte (get_or entropy (at / 8) 0) at)
+      (bit_of_byte checksum (at - 8 * length entropy))
+
+abbrev pub bits_value : List ℕ → ℕ → ℕ → ℕ → ℕ
+bits_value entropy checksum at zero = 0
+bits_value entropy checksum at (suc k) =
+    bits_value entropy checksum at k * 2 + bit entropy checksum (at + k)
+
+abbrev pub word_index : List ℕ → ℕ → ℕ → ℕ
+word_index entropy checksum i = bits_value entropy checksum (11 * i) 11
+
+abbrev pub all_below : ℕ → List ℕ → Type 0
+all_below bound [] = zero ≡ zero
+all_below bound (x ∷ rest) = (x < bound) × all_below bound rest
+
+abbrev pub AreWordIndices : List ℕ → ℕ → List ℕ → Type 0
+AreWordIndices entropy checksum indices =
+    (length indices ≡ words_of (length entropy))
+    × ((i : ℕ) → i < length indices
+        → get_or indices i 0 ≡ word_index entropy checksum i)

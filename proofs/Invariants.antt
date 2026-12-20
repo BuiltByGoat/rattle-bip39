@@ -1,0 +1,69 @@
+-- Loop invariants and termination measures for rattle-bip39.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.rattle_bip39.crate.given use
+    bip39-check_with_checksum-given,
+    bip39-word_index-given,
+    bip39-word_indices_with_checksum-given,
+    decode_hex-given,
+    print_words-given,
+    sha256-sha256-given
+from Rattle.rattle_bip39.specs use all_below, bits_value, word_index
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub sha256-sha256 {𝓁} : sha256-sha256-given {𝓁, _}
+sha256-sha256 = record {
+  loop-i = λ now. now.i ≤ now.len;
+  loop-i-measure = λ now. now.len - now.i;
+  loop-j = λ now. now.j ≤ 8;
+  loop-j-measure = λ now. 8 - now.j;
+  loop-t = λ now. now.t ≤ 16;
+  loop-t-measure = λ now. 16 - now.t;
+  loop-t-2 = λ now. (16 ≤ now.t) × (now.t ≤ 64);
+  loop-t-2-measure = λ now. 64 - now.t;
+  loop-r = λ now. now.r ≤ 64;
+  loop-r-measure = λ now. 64 - now.r;
+  loop-k = λ now. now.k ≤ 8;
+  loop-k-measure = λ now. 8 - now.k;
+}
+
+abbrev pub decode_hex {𝓁} : decode_hex-given {𝓁, _}
+decode_hex = record {
+  loop-i = λ now. (now.i ≤ length now.text.now) × (now.i % 2 ≡ 0);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub print_words {𝓁} : print_words-given {𝓁, _}
+print_words = record {
+  loop-index = λ now. all_below 2048 now.index-iterator;
+}
+
+abbrev pub bip39-word_index {𝓁} : bip39-word_index-given {𝓁, _}
+bip39-word_index = record {
+  loop-k = λ now.
+      (now.k ≤ 11)
+      × (now.index ≡ bits_value now.entropy.now now.checksum (11 * now.i) now.k)
+      × (now.index < 2 ^ now.k);
+  loop-k-measure = λ now. 11 - now.k;
+}
+
+abbrev pub bip39-word_indices_with_checksum {𝓁} : bip39-word_indices_with_checksum-given {𝓁, _}
+bip39-word_indices_with_checksum = record {
+  loop-i = λ now.
+      (now.i ≤ now.words)
+      × (length now.indices ≡ now.i)
+      × all_below 2048 now.indices
+      × ((j : ℕ) → j < now.i → get_or now.indices j 0 ≡ word_index now.entropy.now now.checksum j);
+  loop-i-measure = λ now. now.words - now.i;
+}
+
+abbrev pub bip39-check_with_checksum {𝓁} : bip39-check_with_checksum-given {𝓁, _}
+bip39-check_with_checksum = record {
+  loop-i = λ now.
+      (now.i ≤ length now.indices.now)
+      × ((j : ℕ) → j < now.i → get_or now.indices.now j 0 ≡ get_or now.expected j 0);
+  loop-i-measure = λ now. length now.indices - now.i;
+}

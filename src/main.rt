@@ -1,0 +1,120 @@
+//! rattle-bip39: BIP-39 mnemonic indices from entropy, with the checksum proved in.
+//!
+//!   rattle-bip39 <entropy hex>          print the word indices and the mnemonic
+//!   rattle-bip39 --check <hex> <words>  check a mnemonic against entropy
+
+mod bip39;
+mod sha256;
+mod wordlist;
+
+use crate::bip39::{check, word_indices};
+use crate::wordlist::WORDS;
+use std::env;
+
+#[total]
+fn hex_value(c: u8) -> Option<u8>
+    ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+{
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[total]
+fn decode_hex(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    let mut i = 0;
+    while i < text.len() {
+        let high = hex_value(text[i])?;
+        let low = hex_value(text[i + 1])?;
+        bytes.push(high * 16 + low);
+        i += 2;
+    }
+    Some(bytes)
+}
+
+#[total]
+fn is_entropy_length(n: usize) -> bool
+    ensures { (result ≡ true) ↔ specs.IsEntropyLength n }
+{
+    n == 16 || n == 20 || n == 24 || n == 28 || n == 32
+}
+
+#[unconfined]
+fn print_indices(indices: &[u16]) {
+    let mut line = String::from("indices:");
+    for index in indices {
+        line.push_str(&format!(" {}", index));
+    }
+    println!("{}", line);
+}
+
+#[unconfined]
+fn print_words(indices: &[u16])
+    requires { specs.all_below 2048 indices.now }
+{
+    let mut line = String::from("mnemonic:");
+    for &index in indices {
+        line.push(' ');
+        line.push_str(WORDS[index as usize]);
+    }
+    println!("{}", line);
+}
+
+#[unconfined]
+fn usage() -> u8 {
+    eprintln!("usage: rattle-bip39 <entropy hex>");
+    eprintln!("       rattle-bip39 --check <entropy hex> <word>...");
+    2
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let arguments: Vec<Vec<u8>> = env::args().skip(1).map(|a| a.as_bytes().to_vec()).collect();
+    if arguments.is_empty() {
+        return usage();
+    }
+
+    let checking = arguments[0] == b"--check";
+    let entropy_at = if checking { 1 } else { 0 };
+    if arguments.len() <= entropy_at {
+        return usage();
+    }
+    let Some(entropy) = decode_hex(&arguments[entropy_at]) else {
+        eprintln!("error: entropy must be hex");
+        return 2;
+    };
+    if !is_entropy_length(entropy.len()) {
+        eprintln!("error: entropy must be 16, 20, 24, 28 or 32 bytes");
+        return 2;
+    }
+
+    if !checking {
+        let indices = word_indices(&entropy);
+        print_indices(&indices);
+        print_words(&indices);
+        return 0;
+    }
+
+    let mut indices = Vec::new();
+    for word in &arguments[2..] {
+        let Some(position) = WORDS.iter().position(|w| w.as_bytes() == word.as_slice()) else {
+            println!("invalid: unknown word");
+            return 1;
+        };
+        indices.push(position as u16);
+    }
+    if check(&entropy, &indices) {
+        println!("valid");
+        0
+    } else {
+        println!("invalid: words do not match this entropy and its checksum");
+        1
+    }
+}
